@@ -30,7 +30,8 @@ public unsafe class Il2CppStringField
 
     public void Set(string value)
     {
-        *GetPointerToData() = IL2CPP.ManagedStringToIl2Cpp(value);
+        FieldWriteBarrier.Write(IL2CPP.Il2CppObjectBaseToPtrNotNull(_obj), GetPointerToData(),
+            IL2CPP.ManagedStringToIl2Cpp(value));
     }
 
     public static implicit operator string(Il2CppStringField _this)
