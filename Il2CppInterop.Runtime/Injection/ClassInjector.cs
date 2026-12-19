@@ -254,6 +254,10 @@ public static unsafe partial class ClassInjector
         var il2cppFields =
             (Il2CppFieldInfo*)Marshal.AllocHGlobal(classPointer.FieldCount * UnityVersionHandler.FieldInfoSize());
         var fieldOffset = (int)classPointer.InstanceSize;
+        // Il2Cpp allocates instances of a class without has_references as pointer-free memory, which the GC never
+        // scans. An injected object holds references in the fields it inherits (a game event's delegate, say) and
+        // in its injected reference fields, so without the flag their targets get collected while still in use.
+        var hasReferences = IL2CPP.il2cpp_class_has_references((IntPtr)baseClassPointer.ClassPointer);
         for (var i = 0; i < classPointer.FieldCount; i++)
         {
             var fieldInfo = UnityVersionHandler.Wrap(il2cppFields + i * UnityVersionHandler.FieldInfoSize());
@@ -291,14 +295,18 @@ public static unsafe partial class ClassInjector
                 uint _align = 0;
                 var fieldSize = IL2CPP.il2cpp_class_value_size(fieldInfoClass, ref _align);
                 fieldOffset += fieldSize;
+                if (IL2CPP.il2cpp_class_has_references(fieldInfoClass)) hasReferences = true;
             }
             else
             {
                 fieldOffset += sizeof(Il2CppObject*);
+                hasReferences = true;
             }
         }
 
         classPointer.Fields = il2cppFields;
+        // gc_desc stays null, so instances are allocated as conservatively scanned memory
+        classPointer.HasReferences = hasReferences;
 
         classPointer.InstanceSize = (uint)(fieldOffset + sizeof(InjectedClassData));
         classPointer.ActualSize = classPointer.InstanceSize;
