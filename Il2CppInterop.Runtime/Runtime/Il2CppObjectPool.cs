@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Il2CppInterop.Runtime.InteropTypes;
 using Object = Il2CppSystem.Object;
@@ -12,9 +13,12 @@ public static class Il2CppObjectPool
 
     private static readonly ConcurrentDictionary<IntPtr, WeakReference<Il2CppObjectBase>> s_cache = new();
 
-    internal static void Remove(IntPtr ptr)
+    internal static void Remove(IntPtr ptr, WeakReference<Il2CppObjectBase> reference)
     {
-        s_cache.TryRemove(ptr, out _);
+        // Only remove the entry if it is still ours. By the time a wrapper's finalizer runs, Get<T> may have
+        // replaced its dead entry with a newer wrapper for the same pointer; removing that one would make the
+        // next Get<T> create a third wrapper while the second is still alive.
+        s_cache.TryRemove(new KeyValuePair<IntPtr, WeakReference<Il2CppObjectBase>>(ptr, reference));
     }
 
     public static T Get<T>(IntPtr ptr)
@@ -40,8 +44,10 @@ public static class Il2CppObjectPool
         var newObj = Il2CppObjectBase.InitializerStore<T>.Initializer(ptr);
 
         var il2CppObjectBase = Unsafe.As<T, Il2CppObjectBase>(ref newObj);
-        s_cache[ptr] = new WeakReference<Il2CppObjectBase>(il2CppObjectBase);
+        var newReference = new WeakReference<Il2CppObjectBase>(il2CppObjectBase);
+        s_cache[ptr] = newReference;
         il2CppObjectBase.pooledPtr = ptr;
+        il2CppObjectBase.pooledReference = newReference;
         return newObj;
     }
 }

@@ -13,6 +13,7 @@ public class Il2CppObjectBase
     private static readonly MethodInfo _unboxMethod = typeof(Il2CppObjectBase).GetMethod(nameof(Unbox));
     internal bool isWrapped;
     internal IntPtr pooledPtr;
+    internal WeakReference<Il2CppObjectBase>? pooledReference;
 
     private nint myGcHandle;
 
@@ -168,7 +169,7 @@ public class Il2CppObjectBase
     {
         IL2CPP.il2cpp_gchandle_free(myGcHandle);
 
-        if (pooledPtr == IntPtr.Zero) return;
-        Il2CppObjectPool.Remove(pooledPtr);
+        if (pooledPtr == IntPtr.Zero || pooledReference == null) return;
+        Il2CppObjectPool.Remove(pooledPtr, pooledReference);
     }
 }
