@@ -162,7 +162,8 @@ public class Il2CppObjectBase
             if (ClassInjectorBase.GetMonoObjectFromIl2CppPointer(Pointer) is T monoObject) return monoObject;
         }
 
-        return InitializerStore<T>.Initializer(Pointer);
+        // The pooled wrapper if it is a T, so a cast keeps reference equality with other wrappers of this object.
+        return Il2CppObjectPool.Get<T>(Pointer);
     }
 
     ~Il2CppObjectBase()

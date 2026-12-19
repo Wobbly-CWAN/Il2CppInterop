@@ -21,6 +21,12 @@ public static class Il2CppObjectPool
         s_cache.TryRemove(new KeyValuePair<IntPtr, WeakReference<Il2CppObjectBase>>(ptr, reference));
     }
 
+    /// <summary>
+    ///     Returns the managed wrapper for an IL2CPP object. The wrapper's type is the object's runtime class (the
+    ///     most derived class that has a generated type), as long as that is a <typeparamref name="T" />, so type
+    ///     checks, casts and <c>GetType()</c> behave as they would on Mono. Each object has one pooled wrapper while
+    ///     that wrapper is alive, so reference equality and dictionary keys work as well.
+    /// </summary>
     public static T Get<T>(IntPtr ptr)
     {
         if (ptr == IntPtr.Zero) return default;
@@ -32,16 +38,22 @@ public static class Il2CppObjectPool
             if (monoObject is T monoObjectT) return monoObjectT;
         }
 
-        if (DisableCaching) return Il2CppObjectBase.InitializerStore<T>.Initializer(ptr);
+        if (DisableCaching) return Create<T>(ptr, ownClass, out _);
 
         if (s_cache.TryGetValue(ptr, out var reference) && reference.TryGetTarget(out var cachedObject))
         {
             if (cachedObject is T cachedObjectT) return cachedObjectT;
+
+            // Interfaces are generated as classes, so the class's own wrapper can't be one. Hand out a separate
+            // wrapper and keep the pooled one.
+            if (DeclaredType<T>.IsInterface) return Il2CppObjectBase.InitializerStore<T>.Initializer(ptr);
+
+            // T is more specific than the type the pool knew for this object: replace it.
             cachedObject.pooledPtr = IntPtr.Zero;
-            // This leaves the case when you cast to an interface handled as if nothing was cached
         }
 
-        var newObj = Il2CppObjectBase.InitializerStore<T>.Initializer(ptr);
+        var newObj = Create<T>(ptr, ownClass, out var poolable);
+        if (!poolable) return newObj;
 
         var il2CppObjectBase = Unsafe.As<T, Il2CppObjectBase>(ref newObj);
         var newReference = new WeakReference<Il2CppObjectBase>(il2CppObjectBase);
@@ -49,5 +61,38 @@ public static class Il2CppObjectPool
         il2CppObjectBase.pooledPtr = ptr;
         il2CppObjectBase.pooledReference = newReference;
         return newObj;
+    }
+
+    private static T Create<T>(IntPtr ptr, IntPtr ownClass, out bool poolable)
+    {
+        var wrapper = Il2CppRuntimeTypes.WrapperFor(ownClass);
+        if (wrapper != null && typeof(T).IsAssignableFrom(wrapper.Type))
+        {
+            poolable = true;
+            return (T)(object)wrapper.Create(ptr);
+        }
+
+        // No generated type for the runtime class is a T: an interface, or a type the runtime class lookup
+        // couldn't resolve. Fall back to the declared type, and pool it unless it's an interface.
+        poolable = !DeclaredType<T>.IsInterface;
+        return Il2CppObjectBase.InitializerStore<T>.Initializer(ptr);
+    }
+
+    private static class DeclaredType<T>
+    {
+        public static readonly bool IsInterface = ComputeIsInterface();
+
+        private static bool ComputeIsInterface()
+        {
+            try
+            {
+                var classPointer = Il2CppClassPointerStore<T>.NativeClassPtr;
+                return classPointer != IntPtr.Zero && IL2CPP.il2cpp_class_is_interface(classPointer);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
     }
 }
