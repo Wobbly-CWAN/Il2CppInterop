@@ -1029,14 +1029,22 @@ public static unsafe partial class ClassInjector
                     var labelNotNull = body.DefineLabel();
                     body.Emit(OpCodes.Dup);
                     body.Emit(OpCodes.Brfalse, labelNull);
-                    // We need to directly resolve from all constructors because on mono GetConstructor can cause the following issue:
-                    // `Missing field layout info for ...`
-                    // This is caused by GetConstructor calling RuntimeTypeHandle.CanCastTo which can fail since right now unhollower emits ALL fields which appear to now work properly
-                    body.Emit(OpCodes.Newobj, type.GetConstructors().FirstOrDefault(ci =>
+                    if (typeof(Il2CppSystem.Object).IsAssignableFrom(type))
                     {
-                        var ps = ci.GetParameters();
-                        return ps.Length == 1 && ps[0].ParameterType == typeof(IntPtr);
-                    })!);
+                        // The pooled wrapper, of the argument's runtime class (or its managed object if injected)
+                        body.Emit(OpCodes.Call, typeof(Il2CppObjectPool).GetMethod(nameof(Il2CppObjectPool.Get))!.MakeGenericMethod(type));
+                    }
+                    else
+                    {
+                        // We need to directly resolve from all constructors because on mono GetConstructor can cause the following issue:
+                        // `Missing field layout info for ...`
+                        // This is caused by GetConstructor calling RuntimeTypeHandle.CanCastTo which can fail since right now unhollower emits ALL fields which appear to now work properly
+                        body.Emit(OpCodes.Newobj, type.GetConstructors().FirstOrDefault(ci =>
+                        {
+                            var ps = ci.GetParameters();
+                            return ps.Length == 1 && ps[0].ParameterType == typeof(IntPtr);
+                        })!);
+                    }
                     body.Emit(OpCodes.Br, labelNotNull);
                     body.MarkLabel(labelNull);
                     body.Emit(OpCodes.Pop);

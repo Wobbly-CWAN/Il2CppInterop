@@ -153,7 +153,11 @@ public static class DelegateSupport
                 var labelDone = bodyBuilder.DefineLabel();
                 bodyBuilder.Emit(OpCodes.Brfalse, labelNull);
                 bodyBuilder.Emit(OpCodes.Ldarg, i + 1);
-                bodyBuilder.Emit(OpCodes.Newobj, parameterType.GetConstructor(new[] { typeof(IntPtr) })!);
+                if (typeof(Il2CppSystem.Object).IsAssignableFrom(parameterType))
+                    // The pooled wrapper, of the argument's runtime class (or its managed object if injected)
+                    bodyBuilder.Emit(OpCodes.Call, typeof(Il2CppObjectPool).GetMethod(nameof(Il2CppObjectPool.Get))!.MakeGenericMethod(parameterType));
+                else
+                    bodyBuilder.Emit(OpCodes.Newobj, parameterType.GetConstructor(new[] { typeof(IntPtr) })!);
                 bodyBuilder.Emit(OpCodes.Br, labelDone);
                 bodyBuilder.MarkLabel(labelNull);
                 bodyBuilder.Emit(OpCodes.Ldnull);
