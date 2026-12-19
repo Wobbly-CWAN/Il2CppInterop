@@ -77,7 +77,7 @@ namespace Il2CppInterop.Runtime.Injection
                 GenericMethodGetMethodHook.ApplyHook();
             GetTypeInfoFromTypeDefinitionIndexHook.ApplyHook();
             GetFieldDefaultValueHook.ApplyHook();
-            ClassInit ??= FindClassInit();
+            s_ClassInit ??= FindClassInit();
             FromIl2CppTypeHook.ApplyHook();
             FromNameHook.ApplyHook();
         }
@@ -144,7 +144,34 @@ namespace Il2CppInterop.Runtime.Injection
         #region Class::Init
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         internal delegate void d_ClassInit(Il2CppClass* klass);
-        internal static d_ClassInit ClassInit;
+        private static d_ClassInit s_ClassInit;
+        private static bool s_ClassInitIsSubstitute;
+
+        /// <summary>
+        ///     Runs Class::Init on the class (vtable, interfaces, methods), as the injector needs for a base class.
+        /// </summary>
+        internal static void ClassInit(Il2CppClass* klass)
+        {
+            s_ClassInit(klass);
+            if (s_ClassInitIsSubstitute || UnityVersionHandler.Wrap(klass).Initialized) return;
+
+            // A signature can match a call to a function that only sets up the class's size and fields: on Unity 2022.3
+            // x64 the call in il2cpp_class_has_references is to that one, not to Class::Init. The class's vtable then
+            // stays empty, and injecting a subclass of a class the game hasn't used yet fails with "VTable method was
+            // null". Switch to the substitute, which calls Class::Init.
+            Logger.Instance.LogWarning("Class::Init from the signature left {ClassName} uninitialized; using a substitute",
+                Marshal.PtrToStringUTF8(UnityVersionHandler.Wrap(klass).Name));
+            var substitute = GetClassInitSubstitute();
+            if (substitute != 0)
+            {
+                s_ClassInit = Marshal.GetDelegateForFunctionPointer<d_ClassInit>(substitute);
+                s_ClassInitIsSubstitute = true;
+                s_ClassInit(klass);
+            }
+
+            if (!UnityVersionHandler.Wrap(klass).Initialized)
+                IL2CPP.il2cpp_runtime_class_init((IntPtr)klass);
+        }
 
         private static readonly MemoryUtils.SignatureDefinition[] s_ClassInitSignatures =
         {
@@ -169,29 +196,29 @@ namespace Il2CppInterop.Runtime.Injection
             }
         };
 
+        private static nint GetClassInitSubstitute()
+        {
+            if (TryGetIl2CppExport("mono_class_instance_size", out nint classInit))
+            {
+                Logger.Instance.LogTrace("Picked mono_class_instance_size as a Class::Init substitute");
+                return classInit;
+            }
+            if (TryGetIl2CppExport("mono_class_setup_vtable", out classInit))
+            {
+                Logger.Instance.LogTrace("Picked mono_class_setup_vtable as a Class::Init substitute");
+                return classInit;
+            }
+            if (TryGetIl2CppExport(nameof(IL2CPP.il2cpp_class_has_references), out classInit))
+            {
+                Logger.Instance.LogTrace("Picked il2cpp_class_has_references as a Class::Init substitute");
+                return classInit;
+            }
+
+            return 0;
+        }
+
         private static d_ClassInit FindClassInit()
         {
-            static nint GetClassInitSubstitute()
-            {
-                if (TryGetIl2CppExport("mono_class_instance_size", out nint classInit))
-                {
-                    Logger.Instance.LogTrace("Picked mono_class_instance_size as a Class::Init substitute");
-                    return classInit;
-                }
-                if (TryGetIl2CppExport("mono_class_setup_vtable", out classInit))
-                {
-                    Logger.Instance.LogTrace("Picked mono_class_setup_vtable as a Class::Init substitute");
-                    return classInit;
-                }
-                if (TryGetIl2CppExport(nameof(IL2CPP.il2cpp_class_has_references), out classInit))
-                {
-                    Logger.Instance.LogTrace("Picked il2cpp_class_has_references as a Class::Init substitute");
-                    return classInit;
-                }
-
-                Logger.Instance.LogTrace("GameAssembly.dll: 0x{Il2CppModuleAddress}", Il2CppModule.BaseAddress.ToInt64().ToString("X2"));
-                throw new NotSupportedException("Failed to use signature for Class::Init and a substitute cannot be found, please create an issue and report your unity version & game");
-            }
             nint pClassInit = s_ClassInitSignatures
                 .Select(s => MemoryUtils.FindSignatureInModule(Il2CppModule, s))
                 .FirstOrDefault(p => p != 0);
@@ -200,6 +227,12 @@ namespace Il2CppInterop.Runtime.Injection
             {
                 Logger.Instance.LogWarning("Class::Init signatures have been exhausted, using a substitute!");
                 pClassInit = GetClassInitSubstitute();
+                s_ClassInitIsSubstitute = true;
+                if (pClassInit == 0)
+                {
+                    Logger.Instance.LogTrace("GameAssembly.dll: 0x{Il2CppModuleAddress}", Il2CppModule.BaseAddress.ToInt64().ToString("X2"));
+                    throw new NotSupportedException("Failed to use signature for Class::Init and a substitute cannot be found, please create an issue and report your unity version & game");
+                }
             }
 
             Logger.Instance.LogTrace("Class::Init: 0x{PClassInitAddress}", pClassInit.ToString("X2"));
