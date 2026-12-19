@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using HarmonyLib;
 using HarmonyLib.Public.Patching;
 using Il2CppInterop.Common;
+using Il2CppInterop.Common.XrefScans;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.Injection;
 using Il2CppInterop.Runtime.InteropTypes;
@@ -57,6 +58,7 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
     };
 
     private static readonly List<object> DelegateCache = new();
+    private static bool ourSharedBodyCheckFailed;
     private INativeMethodInfoStruct modifiedNativeMethodInfo;
 
     private IDetour nativeDetour;
@@ -117,6 +119,10 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
     /// <inheritdoc />
     public override MethodBase DetourTo(MethodBase replacement)
     {
+        // Refuse before anything is generated or detoured, so the method stays as it was
+        if (nativeDetour == null)
+            ThrowIfNativeBodyShared();
+
         // // Unpatch an existing detour if it exists
         if (nativeDetour != null)
         {
@@ -150,6 +156,52 @@ internal unsafe class Il2CppDetourMethodPatcher : MethodPatcher
         // TODO: Add an ILHook for the original unhollowed method to go directly to managedHookedMethod
         // Right now it goes through three times as much interop conversion as it needs to, when being called from managed side
         return managedHookedMethod;
+    }
+
+    // IL2CPP folds identical method bodies: every empty method shares one `ret`, and many one-line getters and setters
+    // share theirs. A detour on such a body runs the patch for every method that shares it, with the wrong argument
+    // types, so it is refused. The generated MethodAddressToToken.db lists each method's native address.
+    private void ThrowIfNativeBodyShared()
+    {
+        var address = originalNativeMethodInfo.MethodPointer;
+        int sharedWith;
+        try
+        {
+            var count = XrefScanMethodDb.CountMethodsAt(address);
+            if (count == 0)
+                return; // not in the map (a generic instance, say): unknown, allowed
+            if (count == 1)
+            {
+                // the one method there has to be the target itself
+                var owner = XrefScanMethodDb.TryResolvePointer(address);
+                if (owner == null || (owner.Module == Original.Module && owner.MetadataToken == Original.MetadataToken))
+                    return;
+                sharedWith = 1;
+            }
+            else
+            {
+                sharedWith = count - 1;
+            }
+        }
+        catch (Exception e)
+        {
+            if (!ourSharedBodyCheckFailed)
+            {
+                ourSharedBodyCheckFailed = true;
+                Logger.Instance.LogWarning(
+                    "Can't check whether patched methods share their native code with other methods ({ErrorMessage}); patches are applied unchecked",
+                    (e.InnerException ?? e).Message);
+            }
+
+            return;
+        }
+
+        var message = $"Refusing to patch {Original.FullDescription()}: IL2CPP compiled it to the same native code as " +
+                      $"{sharedWith} other method(s) (identical bodies, such as empty methods and one-line getters, are " +
+                      "folded into one), so a detour would run this patch for all of them. Patch a caller, or a method " +
+                      "with its own code, instead.";
+        Logger.Instance.LogError("{Message}", message);
+        throw new NotSupportedException(message);
     }
 
     /// <inheritdoc />

@@ -33,6 +33,15 @@ public static class XrefScanMethodDb
         return MethodMap.Lookup((long)methodStart - GameAssemblyBase);
     }
 
+    /// <summary>
+    ///     The number of methods in the generated method map whose native code starts at <paramref name="methodStart" />.
+    ///     More than one means IL2CPP folded their identical bodies into one.
+    /// </summary>
+    public static int CountMethodsAt(IntPtr methodStart)
+    {
+        return MethodMap.CountAt((long)methodStart - GameAssemblyBase);
+    }
+
     internal static IEnumerable<XrefInstance> ListUsers(CachedScanResultsAttribute attribute)
     {
         for (var i = attribute.RefRangeStart; i < attribute.RefRangeEnd; i++)

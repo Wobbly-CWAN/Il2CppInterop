@@ -113,6 +113,35 @@ public abstract class MethodAddressToTokenMapBase<TAssembly, TMethod> : IDisposa
 
     public unsafe TMethod? Lookup(long parsedRva)
     {
+        var left = FindLastAtOrBelow(parsedRva);
+        if (left < 0 || myPointers[left] != parsedRva)
+            return default;
+
+        var dataToken = myValues[left * 2];
+        var assemblyIdx = myValues[left * 2 + 1];
+
+        return ResolveMethod(myAssemblyList[assemblyIdx], dataToken);
+    }
+
+    /// <summary>
+    ///     The number of methods whose native code starts at <paramref name="parsedRva" />. IL2CPP folds identical
+    ///     method bodies, so one address can belong to many methods (every empty method shares one <c>ret</c>, for
+    ///     example).
+    /// </summary>
+    public unsafe int CountAt(long parsedRva)
+    {
+        var count = 0;
+        for (var i = FindLastAtOrBelow(parsedRva); i >= 0 && myPointers[i] == parsedRva; i--)
+            count++;
+        return count;
+    }
+
+    // Index of the last entry whose address is <= parsedRva (the entries are sorted by address), or -1 if none is
+    private unsafe int FindLastAtOrBelow(long parsedRva)
+    {
+        if (myHeader.NumMethods == 0 || myPointers[0] > parsedRva)
+            return -1;
+
         var left = 0;
         var right = myHeader.NumMethods;
 
@@ -126,13 +155,7 @@ public abstract class MethodAddressToTokenMapBase<TAssembly, TMethod> : IDisposa
                 left = mid;
         }
 
-        if (myPointers[left] != parsedRva)
-            return default;
-
-        var dataToken = myValues[left * 2];
-        var assemblyIdx = myValues[left * 2 + 1];
-
-        return ResolveMethod(myAssemblyList[assemblyIdx], dataToken);
+        return left;
     }
 
     protected abstract TMethod? ResolveMethod(TAssembly? assembly, int token);
