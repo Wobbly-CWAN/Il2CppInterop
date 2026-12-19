@@ -56,11 +56,47 @@ public static class Il2CppObjectPool
         if (!poolable) return newObj;
 
         var il2CppObjectBase = Unsafe.As<T, Il2CppObjectBase>(ref newObj);
+        // Its constructor may have pooled it already (see Register).
+        if (il2CppObjectBase.pooledPtr == ptr && il2CppObjectBase.pooledReference != null) return newObj;
+
         var newReference = new WeakReference<Il2CppObjectBase>(il2CppObjectBase);
         s_cache[ptr] = newReference;
         il2CppObjectBase.pooledPtr = ptr;
         il2CppObjectBase.pooledReference = newReference;
         return newObj;
+    }
+
+    /// <summary>
+    ///     Pools a wrapper made by a constructor, such as <c>new GameObject()</c>, so that fetching the same object
+    ///     later returns this wrapper instead of a second one. Only a wrapper of the object's runtime class is pooled,
+    ///     and never in place of a live pooled wrapper.
+    /// </summary>
+    internal static void Register(Il2CppObjectBase obj, IntPtr ptr)
+    {
+        if (DisableCaching || ptr == IntPtr.Zero) return;
+
+        var ownClass = IL2CPP.il2cpp_object_get_class(ptr);
+        if (RuntimeSpecificsStore.IsInjected(ownClass)) return;
+
+        var wrapper = Il2CppRuntimeTypes.WrapperFor(ownClass);
+        if (wrapper == null || wrapper.Type != obj.GetType()) return;
+
+        var newReference = new WeakReference<Il2CppObjectBase>(obj);
+        while (true)
+        {
+            if (s_cache.TryGetValue(ptr, out var existing))
+            {
+                if (existing.TryGetTarget(out _)) return;
+                if (s_cache.TryUpdate(ptr, newReference, existing)) break;
+            }
+            else if (s_cache.TryAdd(ptr, newReference))
+            {
+                break;
+            }
+        }
+
+        obj.pooledPtr = ptr;
+        obj.pooledReference = newReference;
     }
 
     private static T Create<T>(IntPtr ptr, IntPtr ownClass, out bool poolable)

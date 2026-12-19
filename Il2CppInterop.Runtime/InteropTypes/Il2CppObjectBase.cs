@@ -20,6 +20,7 @@ public class Il2CppObjectBase
     public Il2CppObjectBase(IntPtr pointer)
     {
         CreateGCHandle(pointer);
+        if (!isWrapped) Il2CppObjectPool.Register(this, pointer);
     }
 
     public IntPtr ObjectClass => IL2CPP.il2cpp_object_get_class(Pointer);
