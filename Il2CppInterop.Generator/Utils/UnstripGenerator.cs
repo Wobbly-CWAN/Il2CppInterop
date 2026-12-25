@@ -33,15 +33,31 @@ public static class UnstripGenerator
         invokeMethod.Signature!.ReturnType = convertedMethod.Signature!.ReturnType.IsValueType()
             ? convertedMethod.Signature.ReturnType
             : imports.Module.IntPtr();
+        if (invokeMethod.Signature.ReturnType.ElementType == ElementType.Boolean)
+        {
+            var ret = invokeMethod.Parameters.ReturnParameter.GetOrCreateDefinition();
+            ret.Attributes |= ParameterAttributes.HasFieldMarshal;
+            ret.MarshalDescriptor = new SimpleMarshalDescriptor(NativeType.U1); // bools in Il2Cpp are bytes (as Pass21)
+        }
         if (!convertedMethod.IsStatic)
             invokeMethod.AddParameter(imports.Module.IntPtr(), "@this");
         foreach (var convertedParameter in convertedMethod.Parameters)
-            invokeMethod.AddParameter(
+        {
+            var parameter = invokeMethod.AddParameter(
                 convertedParameter.ParameterType.IsValueType()
                     ? convertedParameter.ParameterType
                     : imports.Module.IntPtr(),
                 convertedParameter.Name,
                 convertedParameter.Definition!.Attributes & ~ParameterAttributes.Optional);
+
+            var type = parameter.ParameterType is ByReferenceTypeSignature byRef ? byRef.BaseType : parameter.ParameterType;
+            if (type.ElementType == ElementType.Boolean)
+            {
+                var definition = parameter.GetOrCreateDefinition();
+                definition.Attributes |= ParameterAttributes.HasFieldMarshal;
+                definition.MarshalDescriptor = new SimpleMarshalDescriptor(NativeType.U1);
+            }
+        }
 
         return delegateType;
     }
